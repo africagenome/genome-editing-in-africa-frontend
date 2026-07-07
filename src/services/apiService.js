@@ -89,24 +89,237 @@ class ApiService {
     return this.fetch(`/countries/${id}/`);
   }
 
-  async getCountryProjects(id) {
-    return this.fetch(`/countries/${id}/projects/`);
+  /**
+   * Get comprehensive country statistics including:
+   * - Projects per country
+   * - Priority crops per country
+   * - Institutions and experts per country
+   * - GEd potential breakdowns
+   * - Status breakdowns
+   * - Readiness distribution
+   * 
+   * Endpoint: GET /api/v1/countries/stats/
+   * 
+   * If the endpoint doesn't exist, this will calculate stats from the countries endpoint
+   */
+  async getCountryStats() {
+    try {
+      // Try to fetch from the stats endpoint first
+      const stats = await this.fetch('/countries/stats/');
+      
+      // If we got valid stats with data, return them
+      if (stats && (stats.total_projects !== undefined || stats.total_countries !== undefined)) {
+        return stats;
+      }
+      
+      // Otherwise, calculate stats from countries endpoint
+      console.log('Stats endpoint not available, calculating from countries data...');
+      const countriesData = await this.getCountries({ limit: 200 });
+      const countries = countriesData.results || countriesData || [];
+      
+      // Calculate stats
+      const totalProjects = countries.reduce((sum, c) => sum + (c.active_projects || 0), 0);
+      const totalPriorityCrops = countries.reduce((sum, c) => sum + (c.priority_crops_count || 0), 0);
+      const totalInstitutions = countries.reduce((sum, c) => sum + (c.institutions_count || 0), 0);
+      
+      // Build per-country stats
+      const projectsPerCountry = {};
+      const priorityCropsPerCountry = {};
+      const institutionsPerCountry = {};
+      
+      countries.forEach(c => {
+        projectsPerCountry[c.name] = c.active_projects || 0;
+        priorityCropsPerCountry[c.name] = c.priority_crops_count || 0;
+        institutionsPerCountry[c.name] = c.institutions_count || 0;
+      });
+      
+      // Readiness distribution
+      const readinessDistribution = {
+        high: 0,
+        medium: 0,
+        low: 0
+      };
+      
+      countries.forEach(c => {
+        const score = c.readiness_score || 0;
+        if (score >= 0.7) readinessDistribution.high++;
+        else if (score >= 0.4) readinessDistribution.medium++;
+        else readinessDistribution.low++;
+      });
+      
+      // Biosafety status distribution
+      const biosafetyStatusDistribution = {};
+      countries.forEach(c => {
+        const status = c.biosafety_status || 'none';
+        biosafetyStatusDistribution[status] = (biosafetyStatusDistribution[status] || 0) + 1;
+      });
+      
+      return {
+        total_countries: countries.length,
+        total_projects: totalProjects,
+        total_priority_crops: totalPriorityCrops,
+        total_institutions: totalInstitutions,
+        projects_per_country: projectsPerCountry,
+        priority_crops_per_country: priorityCropsPerCountry,
+        institutions_per_country: institutionsPerCountry,
+        readiness_distribution: readinessDistribution,
+        biosafety_status_distribution: biosafetyStatusDistribution,
+        average_readiness: countries.length > 0 
+          ? countries.reduce((sum, c) => sum + (c.readiness_score || 0), 0) / countries.length 
+          : 0
+      };
+      
+    } catch (error) {
+      console.error('Error fetching country stats:', error);
+      // Return empty stats as fallback
+      return {
+        total_countries: 0,
+        total_projects: 0,
+        total_priority_crops: 0,
+        total_institutions: 0,
+        projects_per_country: {},
+        priority_crops_per_country: {},
+        institutions_per_country: {},
+        readiness_distribution: { high: 0, medium: 0, low: 0 },
+        biosafety_status_distribution: {},
+        average_readiness: 0
+      };
+    }
   }
 
-  async getCountryPublications(id) {
-    return this.fetch(`/countries/${id}/publications/`);
+  /**
+   * Get projects for a specific country
+   * Endpoint: GET /api/v1/countries/{id}/projects/
+   * 
+   * @param {number} id - Country ID
+   * @param {Object} params - Query parameters
+   * @param {string} params.status - Filter by status (planning, rd, cft, commercial, completed, suspended)
+   * @param {string} params.technology - Filter by technology
+   * @param {number} params.page - Page number
+   * @param {number} params.page_size - Items per page
+   */
+  async getCountryProjects(id, params = {}) {
+    const cleanParams = this.cleanParams(params);
+    const queryString = new URLSearchParams(cleanParams).toString();
+    const endpoint = `/countries/${id}/projects/${queryString ? `?${queryString}` : ''}`;
+    return this.fetch(endpoint);
   }
 
-  async getCountryExperts(id) {
-    return this.fetch(`/countries/${id}/experts/`);
+  /**
+   * Get priority crops for a specific country
+   * Endpoint: GET /api/v1/countries/{id}/priority_crops/
+   * 
+   * @param {number} id - Country ID
+   * @param {Object} params - Query parameters
+   * @param {string} params.ged_potential - Filter by GEd potential (High, Medium, Low)
+   * @param {number} params.organism - Filter by organism ID
+   * @param {string} params.sort_by - Sort field (display_order, organism__common_name)
+   */
+  async getCountryPriorityCrops(id, params = {}) {
+    const cleanParams = this.cleanParams(params);
+    const queryString = new URLSearchParams(cleanParams).toString();
+    const endpoint = `/countries/${id}/priority_crops/${queryString ? `?${queryString}` : ''}`;
+    return this.fetch(endpoint);
   }
 
+  /**
+   * Get regulatory framework for a specific country
+   * Endpoint: GET /api/v1/countries/{id}/regulatory_framework/
+   */
+  async getCountryRegulatoryFramework(id) {
+    return this.fetch(`/countries/${id}/regulatory_framework/`);
+  }
+
+  /**
+   * Get institutions for a specific country
+   * Endpoint: GET /api/v1/countries/{id}/institutions/
+   * 
+   * @param {number} id - Country ID
+   * @param {Object} params - Query parameters
+   * @param {string} params.type - Filter by institution type
+   * @param {boolean} params.is_active - Filter by active status
+   * @param {string} params.sort_by - Sort field
+   */
+  async getCountryInstitutions(id, params = {}) {
+    const cleanParams = this.cleanParams(params);
+    const queryString = new URLSearchParams(cleanParams).toString();
+    const endpoint = `/countries/${id}/institutions/${queryString ? `?${queryString}` : ''}`;
+    return this.fetch(endpoint);
+  }
+
+  /**
+   * Get experts for a specific country
+   * Endpoint: GET /api/v1/countries/{id}/experts/
+   * 
+   * @param {number} id - Country ID
+   * @param {Object} params - Query parameters
+   * @param {string} params.sector - Filter by sector
+   * @param {boolean} params.is_verified - Filter by verification status
+   * @param {string} params.sort_by - Sort field
+   */
+  async getCountryExperts(id, params = {}) {
+    const cleanParams = this.cleanParams(params);
+    const queryString = new URLSearchParams(cleanParams).toString();
+    const endpoint = `/countries/${id}/experts/${queryString ? `?${queryString}` : ''}`;
+    return this.fetch(endpoint);
+  }
+
+  /**
+   * Get publications for a specific country
+   * Endpoint: GET /api/v1/countries/{id}/publications/
+   * 
+   * @param {number} id - Country ID
+   * @param {Object} params - Query parameters
+   * @param {string} params.type - Filter by publication type
+   * @param {string} params.topic - Filter by topic
+   * @param {number} params.year - Filter by year
+   * @param {number} params.page - Page number
+   * @param {number} params.page_size - Items per page
+   */
+  async getCountryPublications(id, params = {}) {
+    const cleanParams = this.cleanParams(params);
+    const queryString = new URLSearchParams(cleanParams).toString();
+    const endpoint = `/countries/${id}/publications/${queryString ? `?${queryString}` : ''}`;
+    return this.fetch(endpoint);
+  }
+
+  /**
+   * Get organisms for a specific country
+   * Endpoint: GET /api/v1/countries/{id}/organisms/
+   */
   async getCountryOrganisms(id) {
     return this.fetch(`/countries/${id}/organisms/`);
   }
 
-  async getCountryStats() {
-    return this.fetch('/countries/stats/');
+  /**
+   * Get country stats by region
+   * Endpoint: GET /api/v1/countries/region_stats/
+   */
+  async getRegionStats() {
+    return this.fetch('/countries/region_stats/');
+  }
+
+  /**
+   * Get top countries by readiness score
+   * Endpoint: GET /api/v1/countries/top_readiness/
+   * 
+   * @param {number} limit - Number of countries to return (default: 10)
+   */
+  async getTopReadinessCountries(limit = 10) {
+    return this.fetch(`/countries/top_readiness/?limit=${limit}`);
+  }
+
+  /**
+   * Compare multiple countries
+   * Endpoint: POST /api/v1/countries/compare/
+   * 
+   * @param {Array} countryIds - Array of country IDs to compare
+   */
+  async compareCountries(countryIds) {
+    return this.fetch('/countries/compare/', {
+      method: 'POST',
+      body: JSON.stringify({ country_ids: countryIds })
+    });
   }
 
   // ============ ORGANISM ENDPOINTS ============
@@ -593,7 +806,7 @@ class ApiService {
     return this.fetch(`/infrastructure-assessments/by_country/?code=${code}`);
   }
 
-  // ============ PRIORITY CROPS ENDPOINT ============
+  // ============ PRIORITY CROPS ENDPOINTS ============
   /**
    * Get national priority crops that could benefit from GEd technology
    * Endpoint: GET /api/v1/priority-crops/
@@ -610,6 +823,20 @@ class ApiService {
     const cleanParams = this.cleanParams(params);
     const queryString = new URLSearchParams(cleanParams).toString();
     const endpoint = `/priority-crops/${queryString ? `?${queryString}` : ''}`;
+    return this.fetch(endpoint);
+  }
+
+  /**
+   * Get statistics about priority crops
+   * Endpoint: GET /api/v1/priority-crops/stats/
+   * 
+   * @param {Object} params - Query parameters for filtering
+   * @returns {Promise<Object>} Priority crops statistics
+   */
+  async getPriorityCropsStats(params = {}) {
+    const cleanParams = this.cleanParams(params);
+    const queryString = new URLSearchParams(cleanParams).toString();
+    const endpoint = `/priority-crops/stats/${queryString ? `?${queryString}` : ''}`;
     return this.fetch(endpoint);
   }
 
