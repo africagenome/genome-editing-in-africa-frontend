@@ -380,18 +380,18 @@ const InteractiveMap = () => {
           <div className="header-left">
             <h1 className="map-title">
               <span className="title-icon">🌍</span>
-              Genome Editing in Africa
+               Genome Editing Applications in Africa
             </h1>
             <p className="map-subtitle">
-              Interactive map showing genome editing readiness across the continent
+              An interactive map showing genome editing ecosystem in {stats.total} African countries
             </p>
           </div>
           <div className="header-right">
             <div className="header-stats">
-              <div className="stat-item">
+              {/* <div className="stat-item">
                 <span className="stat-number">{stats.total}</span>
                 <span className="stat-label">Countries</span>
-              </div>
+              </div> */}
               <div className="stat-divider"></div>
               <div className="stat-item">
                 <span className="stat-number">{stats.totalProjects}</span>
@@ -429,7 +429,7 @@ const InteractiveMap = () => {
               {/* Legend */}
               <div className="map-legend">
                 <div className="legend-header">
-                  <span className="legend-title">GEd Guidelines/Regulations</span>
+                  <span>Existence of GEd Guidelines / Regulations</span>
                 </div>
                 <div className="legend-items">
                   <div className="legend-item">
@@ -452,7 +452,7 @@ const InteractiveMap = () => {
                   </div>
                 </div>
                 <div className="legend-note">
-                  <span>💡</span>
+                  {/* <span>💡</span> */}
                   <span>Click any country for detailed information</span>
                 </div>
               </div>
@@ -463,11 +463,11 @@ const InteractiveMap = () => {
           <div className="content-column">
             {!selectedCountry || !displayData ? (
               <div className="empty-state">
-                <div className="empty-icon">👆</div>
+                {/* <div className="empty-icon">👆</div> */}
                 <h3>Select a Country</h3>
                 <p>Click on any highlighted country on the map to explore its genome editing progress, readiness score, and key statistics.</p>
                 <div className="empty-hint">
-                  <span>💡</span>
+                  {/* <span>💡</span> */}
                   <span>Hover for country names</span>
                 </div>
               </div>
@@ -495,9 +495,9 @@ const InteractiveMap = () => {
                   {/* Biosafety Status */}
                   <div className="biosafety-section">
                     <div className="biosafety-item">
-                      <span className="biosafety-icon">🔬</span>
+                      {/* <span className="biosafety-icon">🔬</span> */}
                       <div className="biosafety-content">
-                        <span className="biosafety-label">GEd Guidelines/Regulations</span>
+                        <span >GEd Guidelines/Regulations</span>
                         <span className="biosafety-value">
                           {getBiosafetyStatusLabel(displayData.biosafetyStatus)}
                         </span>
@@ -505,7 +505,7 @@ const InteractiveMap = () => {
                     </div>
                     {displayData.classificationApproach && displayData.classificationApproach !== 'Not specified' && (
                       <div className="biosafety-item">
-                        <span className="biosafety-icon">📋</span>
+                        {/* <span className="biosafety-icon">📋</span> */}
                         <div className="biosafety-content">
                           <span className="biosafety-label">Classification</span>
                           <span className="biosafety-value">{displayData.classificationApproach}</span>
@@ -533,14 +533,14 @@ const InteractiveMap = () => {
                    {/* Additional Info from API */}
                   {displayData.internationalAlignment && (
                     <div className="international-section">
-                      <h4>🌐 International Alignment</h4>
+                      <h4> International Alignment</h4>
                       <p>{displayData.internationalAlignment}</p>
                     </div>
                   )}              
 
                   {/* Country Overview */}
                   <div className="overview-section">
-                    <h4>📖 Country Overview</h4>
+                    <h4>Country Overview</h4>
                     {displayData.notes ? (
                       <p>{displayData.notes}</p>
                     ) : (

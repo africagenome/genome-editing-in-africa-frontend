@@ -34,15 +34,15 @@ const CountriesPage = ({ onBackClick }) => {
 
   const trendChartRef = useRef(null);
   const focusChartRef = useRef(null);
-  const readinessChartRef = useRef(null);
-  const chartInstances = useRef({ trend: null, focus: null, readiness: null });
+  const chartInstances = useRef({ trend: null, focus: null });
 
   // ===== FETCH PRIORITY CROPS =====
   const fetchPriorityCrops = useCallback(async () => {
     try {
-      const response = await apiService.getPriorityCrops({ limit: 500 });
-      const cropsData = response.results || response || [];
+      // Use the new getAllPriorityCrops method with automatic pagination
+      const cropsData = await apiService.getAllPriorityCrops({ limit: 100 });
       setAllPriorityCrops(cropsData);
+      console.log(`Fetched ${cropsData.length} priority crops`);
     } catch (err) {
       console.warn('Could not fetch priority crops:', err);
       setAllPriorityCrops([]);
@@ -144,18 +144,43 @@ const CountriesPage = ({ onBackClick }) => {
     setSearchTerm('');
   };
 
-  // ===== GET PRIORITY CROPS FOR A COUNTRY =====
+  // ===== GET PRIORITY CROPS FOR A COUNTRY (with deduplication) =====
   const getCountryPriorityCrops = useCallback((country) => {
     if (!country || !allPriorityCrops.length) return [];
     
-    const crops = allPriorityCrops.filter(crop => {
+    // First, filter crops for this country
+    const countryCrops = allPriorityCrops.filter(crop => {
       if (crop.country === country.id) return true;
       if (crop.country_name?.toLowerCase() === country.name?.toLowerCase()) return true;
       if (crop.country_code?.toLowerCase() === country.code?.toLowerCase()) return true;
       return false;
     });
     
-    return crops;
+    // Deduplicate by organism name (since organism ID might be different for same crop)
+    const seen = new Map();
+    const uniqueCrops = [];
+    
+    countryCrops.forEach(crop => {
+      // Use organism_name as the key for deduplication
+      const key = crop.organism_name?.toLowerCase().trim();
+      
+      // If organism_name is not available, use organism ID
+      const uniqueKey = key || crop.organism;
+      
+      if (!seen.has(uniqueKey)) {
+        seen.set(uniqueKey, true);
+        uniqueCrops.push(crop);
+      }
+    });
+    
+    // Sort by organism name for consistent display
+    uniqueCrops.sort((a, b) => {
+      const nameA = a.organism_name || '';
+      const nameB = b.organism_name || '';
+      return nameA.localeCompare(nameB);
+    });
+    
+    return uniqueCrops;
   }, [allPriorityCrops]);
 
   // ===== FETCH COUNTRY DETAILS =====
@@ -167,15 +192,21 @@ const CountriesPage = ({ onBackClick }) => {
       const countryDetail = await apiService.getCountry(country.id);
       const projectsResponse = await apiService.getCountryProjects(country.id);
       const projects = projectsResponse.results || projectsResponse || [];
-      const pubsResponse = await apiService.getCountryPublications(country.id);
-      const publications = pubsResponse.results || pubsResponse || [];
+      
+      // REMOVED: publications fetch
+      
       const expertsResponse = await apiService.getCountryExperts(country.id);
       const experts = expertsResponse.results || expertsResponse || [];
       const organismsResponse = await apiService.getCountryOrganisms(country.id);
       const organisms = organismsResponse.results || organismsResponse || [];
 
-      // Get priority crops for this country
+      // Get priority crops for this country (now deduplicated)
       const countryCrops = getCountryPriorityCrops(country);
+
+      // Get active projects count (using the active_projects field from country data)
+      const activeProjectsCount = country.active_projects || projects.filter(p => 
+        p.status === 'active' || p.status === 'ongoing'
+      ).length;
 
       // Get commercial projects count
       let commercialProjects = 0;
@@ -200,17 +231,15 @@ const CountriesPage = ({ onBackClick }) => {
         code: country.code,
         region: country.region_name,
         metrics: {
-          projects: country.active_projects || projects.length,
+          projects: activeProjectsCount,
           cfts: country.confined_field_trials || 0,
           commercial: commercialProjects,
-          publications: country.publications_count || publications.length,
           institutions: country.institutions_count || 0,
           researchers: country.researchers_trained || 0,
-          readiness: country.readiness_score || 0,
           collaborations: country.international_alignment ? 1 : 0,
           priority_crops: countryCrops.length || 0
         },
-        trends: buildTrends(projects, publications),
+        trends: buildTrends(projects),
         focus: buildFocusAreas(projects),
         projects: projects.slice(0, 5),
         timeline: buildTimeline(countryDetail, projects),
@@ -221,7 +250,6 @@ const CountriesPage = ({ onBackClick }) => {
           lastUpdate: country.updated_at ? new Date(country.updated_at).getFullYear() : 'N/A',
           status: getRegulatoryStatus(country.biosafety_status)
         },
-        publications: publications.slice(0, 5),
         experts: experts.slice(0, 5),
         organisms: organisms.slice(0, 5),
         priorityCrops: countryCrops
@@ -237,16 +265,13 @@ const CountriesPage = ({ onBackClick }) => {
   };
 
   // ===== HELPER FUNCTIONS =====
-  const buildTrends = (projects, publications) => {
+  const buildTrends = (projects) => {
     const years = ['2021', '2022', '2023', '2024', '2025', '2026'];
     const projectCounts = years.map(year => 
       projects.filter(p => p.start_year && p.start_year <= parseInt(year)).length
     );
-    const pubCounts = years.map(year => 
-      publications.filter(p => p.year && p.year <= parseInt(year)).length
-    );
     
-    return { years, projects: projectCounts, pubs: pubCounts };
+    return { years, projects: projectCounts };
   };
 
   const buildFocusAreas = (projects) => {
@@ -344,12 +369,6 @@ const CountriesPage = ({ onBackClick }) => {
     return map[type] || "timeline-milestone";
   };
 
-  const getReadinessLevel = (score) => {
-    if (score >= 0.7) return { level: 'Advanced', color: '#10B981', bg: 'rgba(16, 185, 129, 0.15)' };
-    if (score >= 0.55) return { level: 'Intermediate', color: '#F59E0B', bg: 'rgba(245, 158, 11, 0.15)' };
-    return { level: 'Foundational', color: '#EF4444', bg: 'rgba(239, 68, 68, 0.15)' };
-  };
-
   const getGedPotentialBadgeClass = (potential) => {
     const map = {
       'High': 'bg-success',
@@ -406,17 +425,6 @@ const CountriesPage = ({ onBackClick }) => {
               borderWidth: 3,
               pointRadius: 4,
               pointHoverRadius: 6
-            },
-            { 
-              label: 'Publications', 
-              data: countryData.trends.pubs, 
-              borderColor: '#B4A269', 
-              backgroundColor: 'rgba(180,162,105,0.05)', 
-              fill: true, 
-              tension: 0.3,
-              borderWidth: 3,
-              pointRadius: 4,
-              pointHoverRadius: 6
             }
           ]
         },
@@ -457,34 +465,7 @@ const CountriesPage = ({ onBackClick }) => {
         }
       });
     }
-
-    const readinessCtx = document.getElementById('readinessChart');
-    if (readinessCtx) {
-      const readinessScore = countryData.metrics.readiness * 100;
-      chartInstances.current.readiness = new Chart(readinessCtx, {
-        type: 'doughnut',
-        data: {
-          labels: ['Readiness Score', 'Remaining'],
-          datasets: [{ 
-            data: [readinessScore, 100 - readinessScore], 
-            backgroundColor: ['#2C6E49', '#E4E8EF'],
-            borderWidth: 0
-          }]
-        },
-        options: { 
-          responsive: true, 
-          maintainAspectRatio: true,
-          cutout: '70%',
-          plugins: { 
-            legend: { display: false },
-            tooltip: { callbacks: { label: (ctx) => `${ctx.label}: ${ctx.raw}%` } }
-          }
-        }
-      });
-    }
   };
-
-  const readiness = countryData ? getReadinessLevel(countryData.metrics.readiness) : { level: '', color: '', bg: '' };
 
   // ===== LOADING STATE =====
   if (loading && !countryData) {
@@ -520,14 +501,11 @@ const CountriesPage = ({ onBackClick }) => {
               </p>
             </div>
           </div>
-
-         
         </div>
       </header>
 
       {/* ===== MAIN CONTENT ===== */}
       <div className="container main-content">
-        {/* ===== COUNTRY CONTENT ===== */}
         <main className="countries-content-full">
           {/* Results Header with Search */}
           <div className="results-header">
@@ -536,19 +514,6 @@ const CountriesPage = ({ onBackClick }) => {
                 <strong>{filteredCountries.length}</strong> countries found
               </span>
             </div>
-            {/* <div className="results-actions">
-              <div className="search-box-inline">
-                <i className="fas fa-search"></i>
-                <input
-                  type="text"
-                  placeholder="Search countries..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="search-input-inline"
-                  aria-label="Search countries"
-                />
-              </div>
-            </div> */}
           </div>
 
           {error ? (
@@ -582,7 +547,6 @@ const CountriesPage = ({ onBackClick }) => {
                     </option>
                   ))}
                 </select>
-               
               </div>
 
               {loading ? (
@@ -592,7 +556,7 @@ const CountriesPage = ({ onBackClick }) => {
                 </div>
               ) : countryData && (
                 <>
-                  {/* Country Header */}
+                  {/* Country Header - UPDATED: Removed readiness badge */}
                   <div className="country-header-card">
                     <div className="country-flag-large">
                       <span>{countryData.flag}</span>
@@ -603,9 +567,6 @@ const CountriesPage = ({ onBackClick }) => {
                         <span><i className="fas fa-building"></i> Capital: {countryData.capital}</span>
                         <span><i className="fas fa-users"></i> Population: {countryData.population}</span>
                         <span><i className="fas fa-globe"></i> Region: {countryData.region}</span>
-                      </div>
-                      <div className="readiness-badge" style={{ background: readiness.bg, color: readiness.color }}>
-                        <i className="fas fa-chart-line"></i> Readiness: {readiness.level} ({(countryData.metrics.readiness * 100).toFixed(0)}%)
                       </div>
                     </div>
                   </div>
@@ -652,20 +613,10 @@ const CountriesPage = ({ onBackClick }) => {
                         <canvas id="trendChart"></canvas>
                       </div>
                     </div>
-                    {/* <div className="chart-card">
+                    <div className="chart-card">
                       <h3><i className="fas fa-chart-pie"></i> Research Focus Areas</h3>
                       <div className="chart-container">
                         <canvas id="focusChart"></canvas>
-                      </div>
-                    </div> */}
-                    <div className="chart-card">
-                      <h3><i className="fas fa-tachometer-alt"></i> Readiness Score</h3>
-                      <div className="gauge-container">
-                        <canvas id="readinessChart"></canvas>
-                        <div className="gauge-center">
-                          <span className="gauge-value">{Math.round(countryData.metrics.readiness * 100)}%</span>
-                          <span className="gauge-label">Ready</span>
-                        </div>
                       </div>
                     </div>
                   </div>
@@ -690,9 +641,9 @@ const CountriesPage = ({ onBackClick }) => {
                                   <h4>{crop.organism_name}</h4>
                                   <span className="crop-scientific">{crop.organism_scientific}</span>
                                 </div>
-                                <span className={`crop-potential-badge ${getGedPotentialBadgeClass(crop.ged_potential)}`}>
-                                  <i className={`fas ${getGedPotentialIcon(crop.ged_potential)}`}></i>
-                                  {crop.ged_potential_display}
+                                <span className={`crop-potential-badge ${crop.ged_potential_badge_class || getGedPotentialBadgeClass(crop.ged_potential)}`}>
+                                  <i className={`fas ${crop.ged_potential_icon || getGedPotentialIcon(crop.ged_potential)}`}></i>
+                                  {crop.ged_potential_display || crop.ged_potential}
                                 </span>
                               </div>
                               <div className="crop-details">
@@ -816,28 +767,6 @@ const CountriesPage = ({ onBackClick }) => {
                     </div>
                   )}
 
-                  {/* Key Publications */}
-                  {countryData.publications && countryData.publications.length > 0 && (
-                    <div className="info-card">
-                      <h3><i className="fas fa-file-alt"></i> Key Reports</h3>
-                      <div className="publications-list">
-                        {countryData.publications.map((pub, idx) => (
-                          <div key={idx} className="publication-item">
-                            <div className="pub-icon"><i className="fas fa-file-pdf"></i></div>
-                            <div className="pub-info">
-                              <div className="pub-title">{pub.title}</div>
-                              <div className="pub-meta">
-                                <span>{pub.journal || 'N/A'}</span>
-                                <span>{pub.year || 'N/A'}</span>
-                                <span><i className="fas fa-quote-right"></i> {pub.citations || 0} citations</span>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
                   {/* Timeline */}
                   <div className="info-card">
                     <h3><i className="fas fa-history"></i> Regulatory & Policy Timeline</h3>
@@ -864,7 +793,7 @@ const CountriesPage = ({ onBackClick }) => {
       <footer className="countries-footer">
         <div className="container">
           <div className="footer-content">
-            <p>© {new Date().getFullYear()} AUDA-NEPAD Genome Editing Programme — Data updated quarterly.</p>
+            <p>© {new Date().getFullYear()} AUDA-NEPAD Genome Editing Programme - Data updated quarterly.</p>
             <button onClick={onBackClick} className="footer-back-btn">
               <i className="fas fa-home"></i> Back to Home
             </button>

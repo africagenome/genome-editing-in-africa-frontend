@@ -143,8 +143,9 @@ const AboutPage = ({ onBackClick }) => {
               <span className="section-tag">About Genome Editing Database for Agricultural Development in Africa</span>
               <h2>Advancing Genome Editing <span className="highlight">for Africa's Future</span></h2>
               <p>
-                Genome Editing Database for Agricultural Development in Africa is committed to building a sustainable genome editing ecosystem in Africa 
-                that delivers tangible benefits for farmers, consumers, and the environment.
+               The Genome Editing Database for Agricultural Development in Africa provides information on genome editing, 
+               empowering stakeholders with the knowledge needed to build a sustainable ecosystem that benefits farmers, 
+               consumers, and the environment.
               </p>
               <ul className="mission-list">
                 <li>

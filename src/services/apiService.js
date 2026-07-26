@@ -54,6 +54,58 @@ class ApiService {
     }
   }
 
+  /**
+   * Fetch all paginated results from an endpoint
+   * Automatically handles pagination and returns all results
+   * 
+   * @param {string} endpoint - The API endpoint (e.g., '/priority-crops/')
+   * @param {Object} params - Query parameters to apply to each request
+   * @param {number} pageSize - Number of items per page (default: 100)
+   * @param {number} maxPages - Maximum number of pages to fetch (default: 20)
+   * @returns {Promise<Array>} All results from all pages
+   */
+  async fetchAllPaginated(endpoint, params = {}, pageSize = 100, maxPages = 20) {
+    let allResults = [];
+    let page = 1;
+    let nextPage = null;
+    let totalCount = 0;
+    
+    const { limit, offset, ...cleanParams } = this.cleanParams(params);
+    
+    do {
+      const currentOffset = (page - 1) * pageSize;
+      const queryString = new URLSearchParams({
+        ...cleanParams,
+        limit: pageSize,
+        offset: currentOffset
+      }).toString();
+      
+      const response = await this.fetch(`${endpoint}?${queryString}`);
+      
+      const results = response.results || response || [];
+      allResults = [...allResults, ...results];
+      
+      totalCount = response.count || 0;
+      nextPage = response.next;
+      page++;
+      
+      // Safety limit to prevent infinite loops
+      if (page > maxPages) {
+        console.warn(`Reached max pages (${maxPages}) when fetching ${endpoint}`);
+        break;
+      }
+      
+      // If we've fetched all results, stop
+      if (totalCount > 0 && allResults.length >= totalCount) {
+        break;
+      }
+      
+    } while (nextPage);
+    
+    console.log(`Fetched ${allResults.length} items from ${endpoint} across ${page - 1} pages`);
+    return allResults;
+  }
+
   clearCache(endpoint = null) {
     if (endpoint) {
       for (const key of this.cache.keys()) {
@@ -85,6 +137,13 @@ class ApiService {
     return this.fetch(endpoint);
   }
 
+  /**
+   * Get all countries with automatic pagination
+   */
+  async getAllCountries(params = {}, maxPages = 10) {
+    return this.fetchAllPaginated('/countries/', params, 100, maxPages);
+  }
+
   async getCountry(id) {
     return this.fetch(`/countries/${id}/`);
   }
@@ -114,8 +173,7 @@ class ApiService {
       
       // Otherwise, calculate stats from countries endpoint
       console.log('Stats endpoint not available, calculating from countries data...');
-      const countriesData = await this.getCountries({ limit: 200 });
-      const countries = countriesData.results || countriesData || [];
+      const countries = await this.getAllCountries({ limit: 200 });
       
       // Calculate stats
       const totalProjects = countries.reduce((sum, c) => sum + (c.active_projects || 0), 0);
@@ -203,6 +261,13 @@ class ApiService {
     const queryString = new URLSearchParams(cleanParams).toString();
     const endpoint = `/countries/${id}/projects/${queryString ? `?${queryString}` : ''}`;
     return this.fetch(endpoint);
+  }
+
+  /**
+   * Get all projects for a specific country with automatic pagination
+   */
+  async getAllCountryProjects(id, params = {}, maxPages = 10) {
+    return this.fetchAllPaginated(`/countries/${id}/projects/`, params, 100, maxPages);
   }
 
   /**
@@ -330,6 +395,13 @@ class ApiService {
     return this.fetch(endpoint);
   }
 
+  /**
+   * Get all organisms with automatic pagination
+   */
+  async getAllOrganisms(params = {}, maxPages = 10) {
+    return this.fetchAllPaginated('/organisms/', params, 100, maxPages);
+  }
+
   async getOrganism(id) {
     return this.fetch(`/organisms/${id}/`);
   }
@@ -360,6 +432,13 @@ class ApiService {
     const queryString = new URLSearchParams(cleanParams).toString();
     const endpoint = `/projects/${queryString ? `?${queryString}` : ''}`;
     return this.fetch(endpoint);
+  }
+
+  /**
+   * Get all projects with automatic pagination
+   */
+  async getAllProjects(params = {}, maxPages = 20) {
+    return this.fetchAllPaginated('/projects/', params, 100, maxPages);
   }
 
   async getProject(id) {
@@ -394,6 +473,13 @@ class ApiService {
     return this.fetch(endpoint);
   }
 
+  /**
+   * Get all experts with automatic pagination
+   */
+  async getAllExperts(params = {}, maxPages = 20) {
+    return this.fetchAllPaginated('/experts/', params, 100, maxPages);
+  }
+
   async getExpert(id) {
     return this.fetch(`/experts/${id}/`);
   }
@@ -412,6 +498,13 @@ class ApiService {
     const queryString = new URLSearchParams(cleanParams).toString();
     const endpoint = `/publications/${queryString ? `?${queryString}` : ''}`;
     return this.fetch(endpoint);
+  }
+
+  /**
+   * Get all publications with automatic pagination
+   */
+  async getAllPublications(params = {}, maxPages = 20) {
+    return this.fetchAllPaginated('/publications/', params, 100, maxPages);
   }
 
   async getPublication(id) {
@@ -438,6 +531,13 @@ class ApiService {
     const queryString = new URLSearchParams(cleanParams).toString();
     const endpoint = `/protocols/${queryString ? `?${queryString}` : ''}`;
     return this.fetch(endpoint);
+  }
+
+  /**
+   * Get all protocols with automatic pagination
+   */
+  async getAllProtocols(params = {}, maxPages = 20) {
+    return this.fetchAllPaginated('/protocols/', params, 100, maxPages);
   }
 
   async getProtocol(id) {
@@ -467,6 +567,13 @@ class ApiService {
     return this.fetch(endpoint);
   }
 
+  /**
+   * Get all news articles with automatic pagination
+   */
+  async getAllNews(params = {}, maxPages = 20) {
+    return this.fetchAllPaginated('/news/', params, 100, maxPages);
+  }
+
   async getNewsArticle(id) {
     return this.fetch(`/news/${id}/`);
   }
@@ -491,6 +598,13 @@ class ApiService {
     const queryString = new URLSearchParams(cleanParams).toString();
     const endpoint = `/consultations/${queryString ? `?${queryString}` : ''}`;
     return this.fetch(endpoint);
+  }
+
+  /**
+   * Get all consultations with automatic pagination
+   */
+  async getAllConsultations(params = {}, maxPages = 10) {
+    return this.fetchAllPaginated('/consultations/', params, 100, maxPages);
   }
 
   async getOpenConsultations() {
@@ -528,12 +642,26 @@ class ApiService {
     return this.fetch(endpoint);
   }
 
+  /**
+   * Get all glossary terms with automatic pagination
+   */
+  async getAllGlossary(params = {}, maxPages = 10) {
+    return this.fetchAllPaginated('/glossary/', params, 100, maxPages);
+  }
+
   // ============ FUNDING ENDPOINTS ============
   async getFunding(params = {}) {
     const cleanParams = this.cleanParams(params);
     const queryString = new URLSearchParams(cleanParams).toString();
     const endpoint = `/funding/${queryString ? `?${queryString}` : ''}`;
     return this.fetch(endpoint);
+  }
+
+  /**
+   * Get all funding opportunities with automatic pagination
+   */
+  async getAllFunding(params = {}, maxPages = 10) {
+    return this.fetchAllPaginated('/funding/', params, 100, maxPages);
   }
 
   async getOpenFunding() {
@@ -550,6 +678,13 @@ class ApiService {
     const queryString = new URLSearchParams(cleanParams).toString();
     const endpoint = `/events/${queryString ? `?${queryString}` : ''}`;
     return this.fetch(endpoint);
+  }
+
+  /**
+   * Get all events with automatic pagination
+   */
+  async getAllEvents(params = {}, maxPages = 10) {
+    return this.fetchAllPaginated('/events/', params, 100, maxPages);
   }
 
   async getEvent(id) {
@@ -576,6 +711,13 @@ class ApiService {
     return this.fetch(endpoint);
   }
 
+  /**
+   * Get all institutions with automatic pagination
+   */
+  async getAllInstitutions(params = {}, maxPages = 20) {
+    return this.fetchAllPaginated('/institutions/', params, 100, maxPages);
+  }
+
   async getInstitution(id) {
     return this.fetch(`/institutions/${id}/`);
   }
@@ -592,56 +734,12 @@ class ApiService {
     return this.fetch(`/institutions/${id}/protocols/`);
   }
 
-  /**
-   * Fetch all institutions with automatic pagination
-   * This will fetch all pages of institutions and return the complete list
-   * 
-   * @param {Object} params - Query parameters (will be applied to each page)
-   * @param {number} params.limit - Items per page (default: 100)
-   * @param {number} params.offset - Starting offset (will be handled automatically)
-   * @param {number} maxPages - Maximum number of pages to fetch (default: 20)
-   * @returns {Promise<Array>} Complete list of all institutions
-   */
-  async getAllInstitutions(params = {}, maxPages = 20) {
-    const pageSize = params.limit || 100;
-    let allInstitutions = [];
-    let page = 1;
-    let nextPage = null;
-    
-    // Remove limit from params to avoid overriding pagination
-    const { limit, ...cleanParams } = this.cleanParams(params);
-    
-    do {
-      const offset = (page - 1) * pageSize;
-      const response = await this.getInstitutions({
-        ...cleanParams,
-        limit: pageSize,
-        offset: offset
-      });
-      
-      const institutions = response.results || response || [];
-      allInstitutions = [...allInstitutions, ...institutions];
-      
-      nextPage = response.next;
-      page++;
-      
-      // Safety limit to prevent infinite loops
-      if (page > maxPages) {
-        console.warn(`Reached max pages (${maxPages}) when fetching institutions`);
-        break;
-      }
-      
-    } while (nextPage);
-    
-    return allInstitutions;
-  }
-
   // ============ DASHBOARD ENDPOINTS ============
   async getDashboardStats() {
     try {
       // Try to get stats from projects endpoint as fallback
       const projects = await this.getProjects({ limit: 1 });
-      const countries = await this.getCountries();
+      const countries = await this.getCountries({ limit: 1 });
       const experts = await this.getExperts({ limit: 1 });
       const publications = await this.getPublications({ limit: 1 });
       
@@ -675,6 +773,13 @@ class ApiService {
     return this.fetch('/regions/');
   }
 
+  /**
+   * Get all regions with automatic pagination
+   */
+  async getAllRegions(maxPages = 5) {
+    return this.fetchAllPaginated('/regions/', {}, 100, maxPages);
+  }
+
   async getRegionCountries(id) {
     return this.fetch(`/regions/${id}/countries/`);
   }
@@ -685,6 +790,13 @@ class ApiService {
     const queryString = new URLSearchParams(cleanParams).toString();
     const endpoint = `/regulatory-frameworks/${queryString ? `?${queryString}` : ''}`;
     return this.fetch(endpoint);
+  }
+
+  /**
+   * Get all regulatory frameworks with automatic pagination
+   */
+  async getAllRegulatoryFrameworks(params = {}, maxPages = 10) {
+    return this.fetchAllPaginated('/regulatory-frameworks/', params, 100, maxPages);
   }
 
   async getRegulatoryFrameworkDetail(id) {
@@ -734,6 +846,13 @@ class ApiService {
     return this.fetch(endpoint);
   }
 
+  /**
+   * Get all laboratory facilities with automatic pagination
+   */
+  async getAllLaboratoryFacilities(params = {}, maxPages = 10) {
+    return this.fetchAllPaginated('/laboratory-facilities/', params, 100, maxPages);
+  }
+
   async getLaboratoryFacility(id) {
     return this.fetch(`/laboratory-facilities/${id}/`);
   }
@@ -757,6 +876,13 @@ class ApiService {
     return this.fetch(endpoint);
   }
 
+  /**
+   * Get all equipment with automatic pagination
+   */
+  async getAllEquipment(params = {}, maxPages = 10) {
+    return this.fetchAllPaginated('/equipment/', params, 100, maxPages);
+  }
+
   async getEquipmentStats() {
     return this.fetch('/equipment/stats/');
   }
@@ -770,6 +896,13 @@ class ApiService {
     const queryString = new URLSearchParams(cleanParams).toString();
     const endpoint = `/infrastructure-projects/${queryString ? `?${queryString}` : ''}`;
     return this.fetch(endpoint);
+  }
+
+  /**
+   * Get all infrastructure projects with automatic pagination
+   */
+  async getAllInfrastructureProjects(params = {}, maxPages = 10) {
+    return this.fetchAllPaginated('/infrastructure-projects/', params, 100, maxPages);
   }
 
   async getInfrastructureProject(id) {
@@ -787,6 +920,13 @@ class ApiService {
     return this.fetch(endpoint);
   }
 
+  /**
+   * Get all training capacities with automatic pagination
+   */
+  async getAllTrainingCapacities(params = {}, maxPages = 10) {
+    return this.fetchAllPaginated('/training-capacities/', params, 100, maxPages);
+  }
+
   async getFeaturedTraining() {
     return this.fetch('/training-capacities/featured/');
   }
@@ -796,6 +936,13 @@ class ApiService {
     const queryString = new URLSearchParams(cleanParams).toString();
     const endpoint = `/infrastructure-assessments/${queryString ? `?${queryString}` : ''}`;
     return this.fetch(endpoint);
+  }
+
+  /**
+   * Get all infrastructure assessments with automatic pagination
+   */
+  async getAllInfrastructureAssessments(params = {}, maxPages = 10) {
+    return this.fetchAllPaginated('/infrastructure-assessments/', params, 100, maxPages);
   }
 
   async getInfrastructureAssessment(id) {
@@ -827,6 +974,21 @@ class ApiService {
   }
 
   /**
+   * Get all priority crops with automatic pagination
+   * This is the recommended method for fetching all priority crops
+   * 
+   * @param {Object} params - Query parameters (will be applied to each page)
+   * @param {number} params.country - Filter by country ID
+   * @param {number} params.organism - Filter by organism ID
+   * @param {string} params.ged_potential - Filter by GEd potential (High, Medium, Low)
+   * @param {number} maxPages - Maximum number of pages to fetch (default: 10)
+   * @returns {Promise<Array>} Complete list of all priority crops
+   */
+  async getAllPriorityCrops(params = {}, maxPages = 10) {
+    return this.fetchAllPaginated('/priority-crops/', params, 100, maxPages);
+  }
+
+  /**
    * Get statistics about priority crops
    * Endpoint: GET /api/v1/priority-crops/stats/
    * 
@@ -841,48 +1003,37 @@ class ApiService {
   }
 
   /**
-   * Fetch all priority crops with automatic pagination
+   * Get priority crops grouped by GEd potential
+   * Endpoint: GET /api/v1/priority-crops/by_potential/
    * 
-   * @param {Object} params - Query parameters
-   * @param {number} maxPages - Maximum number of pages to fetch (default: 10)
-   * @returns {Promise<Array>} Complete list of all priority crops
+   * @param {Object} params - Query parameters for filtering
+   * @returns {Promise<Object>} Priority crops grouped by potential
    */
-  async getAllPriorityCrops(params = {}, maxPages = 10) {
-    const pageSize = params.limit || 100;
-    let allCrops = [];
-    let page = 1;
-    let nextPage = null;
-    
-    const { limit, ...cleanParams } = this.cleanParams(params);
-    
-    do {
-      const offset = (page - 1) * pageSize;
-      const response = await this.getPriorityCrops({
-        ...cleanParams,
-        limit: pageSize,
-        offset: offset
-      });
-      
-      const crops = response.results || response || [];
-      allCrops = [...allCrops, ...crops];
-      
-      nextPage = response.next;
-      page++;
-      
-      if (page > maxPages) {
-        console.warn(`Reached max pages (${maxPages}) when fetching priority crops`);
-        break;
-      }
-      
-    } while (nextPage);
-    
-    return allCrops;
+  async getPriorityCropsByPotential(params = {}) {
+    const cleanParams = this.cleanParams(params);
+    const queryString = new URLSearchParams(cleanParams).toString();
+    const endpoint = `/priority-crops/by_potential/${queryString ? `?${queryString}` : ''}`;
+    return this.fetch(endpoint);
   }
 
-  // ============ PRIORITY LIVESTOCK ENDPOINT (Future) ============
+  /**
+   * Get priority crops grouped by country
+   * Endpoint: GET /api/v1/priority-crops/by_country/
+   * 
+   * @param {Object} params - Query parameters for filtering
+   * @returns {Promise<Object>} Priority crops grouped by country
+   */
+  async getPriorityCropsByCountry(params = {}) {
+    const cleanParams = this.cleanParams(params);
+    const queryString = new URLSearchParams(cleanParams).toString();
+    const endpoint = `/priority-crops/by_country/${queryString ? `?${queryString}` : ''}`;
+    return this.fetch(endpoint);
+  }
+
+  // ============ PRIORITY LIVESTOCK ENDPOINTS ============
   /**
    * Get national priority livestock that could benefit from GEd technology
-   * Endpoint: GET /api/v1/priority-livestock/ (Future)
+   * Endpoint: GET /api/v1/priority-livestock/
    * 
    * @param {Object} params - Query parameters
    * @returns {Promise<Object>} Priority livestock data
@@ -894,10 +1045,17 @@ class ApiService {
     return this.fetch(endpoint);
   }
 
-  // ============ PRIORITY AGROFORESTRY ENDPOINT (Future) ============
+  /**
+   * Get all priority livestock with automatic pagination
+   */
+  async getAllPriorityLivestock(params = {}, maxPages = 10) {
+    return this.fetchAllPaginated('/priority-livestock/', params, 100, maxPages);
+  }
+
+  // ============ PRIORITY AGROFORESTRY ENDPOINTS ============
   /**
    * Get national priority agroforestry species that could benefit from GEd technology
-   * Endpoint: GET /api/v1/priority-agroforestry/ (Future)
+   * Endpoint: GET /api/v1/priority-agroforestry/
    * 
    * @param {Object} params - Query parameters
    * @returns {Promise<Object>} Priority agroforestry data
@@ -909,10 +1067,17 @@ class ApiService {
     return this.fetch(endpoint);
   }
 
-  // ============ PRIORITY FISHERIES ENDPOINT (Future) ============
+  /**
+   * Get all priority agroforestry with automatic pagination
+   */
+  async getAllPriorityAgroforestry(params = {}, maxPages = 10) {
+    return this.fetchAllPaginated('/priority-agroforestry/', params, 100, maxPages);
+  }
+
+  // ============ PRIORITY FISHERIES ENDPOINTS ============
   /**
    * Get national priority fisheries that could benefit from GEd technology
-   * Endpoint: GET /api/v1/priority-fisheries/ (Future)
+   * Endpoint: GET /api/v1/priority-fisheries/
    * 
    * @param {Object} params - Query parameters
    * @returns {Promise<Object>} Priority fisheries data
@@ -924,35 +1089,49 @@ class ApiService {
     return this.fetch(endpoint);
   }
 
+  /**
+   * Get all priority fisheries with automatic pagination
+   */
+  async getAllPriorityFisheries(params = {}, maxPages = 10) {
+    return this.fetchAllPaginated('/priority-fisheries/', params, 100, maxPages);
+  }
+
   // ============ COMBINED PRIORITY AGRICULTURE ENDPOINT ============
   /**
    * Get all priority agriculture items (crops, livestock, agroforestry, fisheries)
-   * Combines data from multiple endpoints
+   * Combines data from multiple endpoints with automatic pagination
    * 
    * @param {Object} params - Query parameters
    * @param {number} params.country - Filter by country ID
+   * @param {string} params.ged_potential - Filter by GEd potential
    * @returns {Promise<Object>} Combined priority agriculture data
    */
   async getPriorityAgriculture(params = {}) {
     const countryId = params.country;
+    const gedPotential = params.ged_potential;
+    
+    // Build params for each endpoint
+    const baseParams = {};
+    if (countryId) baseParams.country = countryId;
+    if (gedPotential) baseParams.ged_potential = gedPotential;
     
     try {
       const [crops, livestock, agroforestry, fisheries] = await Promise.all([
-        this.getAllPriorityCrops({ country: countryId }),
-        this.getPriorityLivestock({ country: countryId, limit: 200 }),
-        this.getPriorityAgroforestry({ country: countryId, limit: 200 }),
-        this.getPriorityFisheries({ country: countryId, limit: 200 })
+        this.getAllPriorityCrops(baseParams),
+        this.getAllPriorityLivestock(baseParams),
+        this.getAllPriorityAgroforestry(baseParams),
+        this.getAllPriorityFisheries(baseParams)
       ]);
 
       return {
         crops: crops || [],
-        livestock: livestock.results || livestock || [],
-        agroforestry: agroforestry.results || agroforestry || [],
-        fisheries: fisheries.results || fisheries || [],
+        livestock: livestock || [],
+        agroforestry: agroforestry || [],
+        fisheries: fisheries || [],
         total: (crops || []).length + 
-               (livestock.results || livestock || []).length + 
-               (agroforestry.results || agroforestry || []).length + 
-               (fisheries.results || fisheries || []).length
+               (livestock || []).length + 
+               (agroforestry || []).length + 
+               (fisheries || []).length
       };
     } catch (error) {
       console.error('Error fetching priority agriculture data:', error);
