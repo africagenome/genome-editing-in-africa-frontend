@@ -17,7 +17,8 @@ const InteractiveMap = () => {
   const [selectedCountryData, setSelectedCountryData] = useState(null);
   const [hoveredCountry, setHoveredCountry] = useState(null);
   const [countryStats, setCountryStats] = useState(null);
-  const [priorityCropsCache, setPriorityCropsCache] = useState({});
+  const [priorityCropsByCountry, setPriorityCropsByCountry] = useState({});
+  const [cropsLoading, setCropsLoading] = useState(true);
   const mapRef = useRef(null);
   const tooltipTimeoutRef = useRef(null);
 
@@ -39,7 +40,6 @@ const InteractiveMap = () => {
       setLoading(true);
       setError(null);
 
-      // Fetch countries and stats in parallel
       const [countriesRes, stats] = await Promise.all([
         apiService.getCountries({ limit: 200 }),
         fetchCountryStats()
@@ -47,13 +47,10 @@ const InteractiveMap = () => {
 
       const countries = countriesRes.results || countriesRes || [];
       const dataMap = {};
-      
-      // ===== BUILD PER-COUNTRY DATA FROM API =====
+
       countries.forEach(country => {
-        // Create slug from country name
         const slug = country.name?.toLowerCase().replace(/\s+/g, '-') || '';
-        
-        // Map biosafety status to display labels
+
         const biosafetyStatusMap = {
           'functional': 'Published',
           'draft': 'At Drafting/Validation',
@@ -62,13 +59,12 @@ const InteractiveMap = () => {
           'under_review': 'Under Review',
           'implemented': 'Implemented'
         };
-        
-        // Determine activity level from readiness score
+
         const readinessScore = country.readiness_score || 0;
         let activity = 'low';
         if (readinessScore >= 0.7) activity = 'high';
         else if (readinessScore >= 0.4) activity = 'medium';
-        
+
         dataMap[slug] = {
           id: country.id,
           name: country.name,
@@ -80,32 +76,23 @@ const InteractiveMap = () => {
           biosafetyStatus: country.biosafety_status || 'development',
           biosafetyStatusDisplay: biosafetyStatusMap[country.biosafety_status] || 'Not specified',
           classificationApproach: country.classification_approach || 'Not specified',
-          
-          // ===== DIRECT FROM API =====
+
           projects: country.active_projects || 0,
           institutions: country.institutions_count || 0,
           priorityCropsCount: country.priority_crops_count || 0,
-          
-          // ===== PRIORITY CROPS - Will be fetched separately if needed =====
-          priorityCrops: [],
-          highPotentialCrops: 0,
-          mediumPotentialCrops: 0,
-          lowPotentialCrops: 0,
-          
-          // ===== OTHER FIELDS =====
+
           notes: country.notes || '',
           gedGuidelines: country.ged_guidelines || '',
           internationalAlignment: country.international_alignment || '',
           publicationsCount: country.publications_count || 0,
           confinedFieldTrials: country.confined_field_trials || 0,
-          
+
           rawData: country
         };
       });
-      
+
       setCountryData(dataMap);
-      
-      // Check URL hash for preselected country
+
       if (window.location.hash) {
         const hashCountry = window.location.hash.substring(1);
         if (dataMap[hashCountry]) {
@@ -113,7 +100,7 @@ const InteractiveMap = () => {
           setSelectedCountryData(dataMap[hashCountry]);
         }
       }
-      
+
     } catch (err) {
       console.error('Error fetching country data:', err);
       setError(err.message);
@@ -122,95 +109,79 @@ const InteractiveMap = () => {
     }
   }, [fetchCountryStats]);
 
+  // ===== FETCH ALL PRIORITY CROPS ONCE, GROUP BY COUNTRY (keyed by id) =====
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        setCropsLoading(true);
+        const crops = await apiService.getAllPriorityCrops();
+        if (cancelled) return;
+
+        const grouped = {};
+        let collapsed = 0;
+
+        (crops || []).forEach(crop => {
+          const cid = crop.country;
+          if (!cid) return;
+
+          if (!grouped[cid]) grouped[cid] = {};
+          const bucket = grouped[cid];
+
+          // Key by API row id -> preserves every distinct priority item
+          // (crops, livestock, fisheries, agroforestry) and only collapses
+          // literal duplicate rows.
+          const key = `id:${crop.id}`;
+
+          if (!bucket[key]) {
+            bucket[key] = {
+              id: crop.id,
+              organism_name: crop.organism_name,
+              organism_scientific: crop.organism_scientific,
+              trait_improvement: crop.trait_improvement || '',
+              socio_economic_importance: crop.socio_economic_importance || '',
+              ged_potential: crop.ged_potential || '',
+              ged_potential_display: crop.ged_potential_display || crop.ged_potential || '',
+              ged_potential_badge_class: crop.ged_potential_badge_class || '',
+              _display_order: crop.display_order ?? 999,
+            };
+          } else {
+            collapsed++;
+          }
+        });
+
+        if (collapsed > 0) {
+          console.log(`[PriorityCrops] Collapsed ${collapsed} duplicate rows (same id).`);
+        }
+
+        const finalGrouped = {};
+        Object.keys(grouped).forEach(cid => {
+          finalGrouped[cid] = Object.values(grouped[cid]).sort(
+            (a, b) =>
+              a._display_order - b._display_order ||
+              (a.organism_name || '').localeCompare(b.organism_name || '')
+          );
+        });
+
+        setPriorityCropsByCountry(finalGrouped);
+      } catch (err) {
+        console.warn('Could not fetch priority crops:', err);
+      } finally {
+        if (!cancelled) setCropsLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
   // Load data on mount
   useEffect(() => {
     fetchCountryData();
   }, [fetchCountryData]);
 
-  // ===== FETCH PRIORITY CROPS FOR SELECTED COUNTRY =====
-  const fetchCountryPriorityCrops = useCallback(async (countryId) => {
-    // Check cache first
-    if (priorityCropsCache[countryId]) {
-      const crops = priorityCropsCache[countryId];
-      updateCountryWithPriorityCrops(countryId, crops);
-      return crops;
-    }
-
-    try {
-      const response = await apiService.getCountryPriorityCrops(countryId);
-      const crops = response.results || response || [];
-      
-      // Cache the results
-      setPriorityCropsCache(prev => ({
-        ...prev,
-        [countryId]: crops
-      }));
-      
-      updateCountryWithPriorityCrops(countryId, crops);
-      return crops;
-    } catch (err) {
-      console.warn('Could not fetch priority crops for country:', err);
-      return [];
-    }
-  }, [priorityCropsCache]);
-
-  // Helper to update country data with priority crops
-  const updateCountryWithPriorityCrops = useCallback((countryId, crops) => {
-    setCountryData(prev => {
-      const updated = { ...prev };
-      Object.keys(updated).forEach(slug => {
-        if (updated[slug].id === countryId) {
-          const highPotential = crops.filter(c => c.ged_potential === 'High' || c.ged_potential === 'high').length;
-          const mediumPotential = crops.filter(c => c.ged_potential === 'Medium' || c.ged_potential === 'medium').length;
-          const lowPotential = crops.filter(c => c.ged_potential === 'Low' || c.ged_potential === 'low').length;
-          
-          updated[slug] = {
-            ...updated[slug],
-            priorityCrops: crops,
-            highPotentialCrops: highPotential,
-            mediumPotentialCrops: mediumPotential,
-            lowPotentialCrops: lowPotential
-          };
-          
-          // Also update selected country data if this is the selected one
-          if (selectedCountry === slug) {
-            setSelectedCountryData(updated[slug]);
-          }
-        }
-      });
-      return updated;
-    });
-  }, [selectedCountry]);
-
-  // Fetch priority crops when a country is selected
-  useEffect(() => {
-    if (selectedCountry && countryData[selectedCountry]) {
-      const country = countryData[selectedCountry];
-      // Only fetch if we don't already have the crops data
-      if (country.priorityCrops.length === 0 && country.id) {
-        fetchCountryPriorityCrops(country.id);
-      }
-    }
-  }, [selectedCountry, countryData, fetchCountryPriorityCrops]);
-
-  const getActivityClass = (activity) => {
-    switch(activity) {
-      case 'high': return 'high';
-      case 'medium': return 'medium';
-      default: return 'low';
-    }
-  };
-
   const getReadinessLevel = (score) => {
     if (score >= 0.7) return { label: 'Advanced', class: 'advanced' };
     if (score >= 0.4) return { label: 'Intermediate', class: 'intermediate' };
     return { label: 'Foundational', class: 'foundational' };
-  };
-
-  const getReadinessIcon = (score) => {
-    if (score >= 0.7) return '🚀';
-    if (score >= 0.4) return '📈';
-    return '🌱';
   };
 
   const getBiosafetyStatusLabel = (status) => {
@@ -226,36 +197,23 @@ const InteractiveMap = () => {
   };
 
   const getGedPotentialBadgeClass = (potential) => {
-    const map = {
-      'High': 'bg-success',
-      'Medium': 'bg-warning',
-      'Low': 'bg-danger'
-    };
+    const map = { 'High': 'bg-success', 'Medium': 'bg-warning', 'Low': 'bg-danger' };
     return map[potential] || 'bg-secondary';
-  };
-
-  const getGedPotentialIcon = (potential) => {
-    const map = {
-      'High': 'fa-arrow-up',
-      'Medium': 'fa-minus',
-      'Low': 'fa-arrow-down'
-    };
-    return map[potential] || 'fa-circle';
   };
 
   const handleCountryClick = (countryId) => {
     if (isLoading) return;
-    
+
     setIsLoading(true);
     setSelectedCountry(countryId);
-    
+
     window.location.hash = countryId;
-    
+
     const country = countryData[countryId];
     if (country) {
       setSelectedCountryData(country);
     }
-    
+
     setTimeout(() => {
       setIsLoading(false);
     }, 300);
@@ -265,9 +223,9 @@ const InteractiveMap = () => {
     if (tooltipTimeoutRef.current) {
       clearTimeout(tooltipTimeoutRef.current);
     }
-    
+
     setHoveredCountry(countryId);
-    
+
     const rect = event.currentTarget.getBoundingClientRect();
     setTooltip({
       visible: true,
@@ -284,7 +242,7 @@ const InteractiveMap = () => {
     }, 150);
   }, []);
 
-  // ===== MEMOIZED STATS - USING API DATA =====
+  // ===== MEMOIZED STATS =====
   const stats = useMemo(() => {
     const countries = Object.values(countryData);
     const total = countries.length;
@@ -292,23 +250,22 @@ const InteractiveMap = () => {
     const intermediate = countries.filter(c => c.readinessScore >= 0.4 && c.readinessScore < 0.7).length;
     const foundational = countries.filter(c => c.readinessScore < 0.4).length;
     const avgScore = total > 0 ? countries.reduce((sum, c) => sum + c.readinessScore, 0) / total : 0;
-    
-    // ===== USE STATS FROM API OR CALCULATE =====
+
     const totalProjects = countryStats?.total_projects ?? countries.reduce((sum, c) => sum + (c.projects || 0), 0);
-    const totalPriorityCrops = countryStats?.total_priority_crops ?? countries.reduce((sum, c) => sum + (c.priorityCropsCount || 0), 0);
     const totalInstitutions = countryStats?.total_institutions ?? countries.reduce((sum, c) => sum + (c.institutions || 0), 0);
-    
-    return { 
-      total, 
-      advanced, 
-      intermediate, 
-      foundational, 
-      avgScore, 
-      totalProjects, 
+    const totalPriorityCrops = Object.values(priorityCropsByCountry).reduce((s, a) => s + a.length, 0);
+
+    return {
+      total,
+      advanced,
+      intermediate,
+      foundational,
+      avgScore,
+      totalProjects,
       totalPriorityCrops,
       totalInstitutions
     };
-  }, [countryData, countryStats]);
+  }, [countryData, countryStats, priorityCropsByCountry]);
 
   // Check URL hash on mount
   useEffect(() => {
@@ -370,7 +327,14 @@ const InteractiveMap = () => {
     );
   }
 
-  const displayData = selectedCountryData || (selectedCountry ? countryData[selectedCountry] : null);
+  // Merge priority crops into the selected country's display data
+  const baseDisplayData = selectedCountryData || (selectedCountry ? countryData[selectedCountry] : null);
+  const displayData = baseDisplayData
+    ? {
+        ...baseDisplayData,
+        priorityCrops: priorityCropsByCountry[baseDisplayData.id] || [],
+      }
+    : null;
 
   return (
     <div className="interactive-map">
@@ -388,19 +352,20 @@ const InteractiveMap = () => {
           </div>
           <div className="header-right">
             <div className="header-stats">
-              {/* <div className="stat-item">
-                <span className="stat-number">{stats.total}</span>
-                <span className="stat-label">Countries</span>
-              </div> */}
               <div className="stat-divider"></div>
               <div className="stat-item">
                 <span className="stat-number">{stats.totalProjects}</span>
                 <span className="stat-label">Projects</span>
-              </div>              
+              </div>
               <div className="stat-divider"></div>
               <div className="stat-item">
                 <span className="stat-number">{stats.totalInstitutions}</span>
                 <span className="stat-label">Institutions</span>
+              </div>
+              <div className="stat-divider"></div>
+              <div className="stat-item">
+                <span className="stat-number">{stats.totalPriorityCrops}</span>
+                <span className="stat-label">Priority Crops</span>
               </div>
               <div className="stat-divider"></div>
             </div>
@@ -416,7 +381,7 @@ const InteractiveMap = () => {
           <div className="map-column">
             <div className="map-wrapper">
               <div className="map-container" ref={mapRef}>
-                <AfricaMap 
+                <AfricaMap
                   selectedCountry={selectedCountry}
                   onCountryClick={handleCountryClick}
                   onCountryHover={handleCountryHover}
@@ -425,7 +390,7 @@ const InteractiveMap = () => {
                   hoveredCountry={hoveredCountry}
                 />
               </div>
-              
+
               {/* Legend */}
               <div className="map-legend">
                 <div className="legend-header">
@@ -452,7 +417,6 @@ const InteractiveMap = () => {
                   </div>
                 </div>
                 <div className="legend-note">
-                  {/* <span>💡</span> */}
                   <span>Click any country for detailed information</span>
                 </div>
               </div>
@@ -463,11 +427,9 @@ const InteractiveMap = () => {
           <div className="content-column">
             {!selectedCountry || !displayData ? (
               <div className="empty-state">
-                {/* <div className="empty-icon">👆</div> */}
                 <h3>Select a Country</h3>
                 <p>Click on any highlighted country on the map to explore its genome editing progress, readiness score, and key statistics.</p>
                 <div className="empty-hint">
-                  {/* <span>💡</span> */}
                   <span>Hover for country names</span>
                 </div>
               </div>
@@ -478,7 +440,7 @@ const InteractiveMap = () => {
                     <span className="country-flag">{displayData.flag_emoji}</span>
                     <h2>{displayData.name}</h2>
                   </div>
-                  <button 
+                  <button
                     className="close-button"
                     onClick={() => {
                       setSelectedCountry(null);
@@ -495,9 +457,8 @@ const InteractiveMap = () => {
                   {/* Biosafety Status */}
                   <div className="biosafety-section">
                     <div className="biosafety-item">
-                      {/* <span className="biosafety-icon">🔬</span> */}
                       <div className="biosafety-content">
-                        <span >GEd Guidelines/Regulations</span>
+                        <span>GEd Guidelines/Regulations</span>
                         <span className="biosafety-value">
                           {getBiosafetyStatusLabel(displayData.biosafetyStatus)}
                         </span>
@@ -505,7 +466,6 @@ const InteractiveMap = () => {
                     </div>
                     {displayData.classificationApproach && displayData.classificationApproach !== 'Not specified' && (
                       <div className="biosafety-item">
-                        {/* <span className="biosafety-icon">📋</span> */}
                         <div className="biosafety-content">
                           <span className="biosafety-label">Classification</span>
                           <span className="biosafety-value">{displayData.classificationApproach}</span>
@@ -514,29 +474,25 @@ const InteractiveMap = () => {
                     )}
                   </div>
 
-                  {/* Stats Grid - Projects, Priority Crops, Institutions */}
+                  {/* Stats Grid - Projects & Institutions */}
                   <div className="stats-grid">
                     <div className="stat-block">
                       <span className="stat-number">{displayData.projects || 0}</span>
                       <span className="stat-label">Projects</span>
                     </div>
                     <div className="stat-block">
-                      <span className="stat-number">{displayData.priorityCropsCount || 0}</span>
-                      <span className="stat-label">Priority Crops</span>
-                    </div>
-                    <br />
-                    <div className="stat-block">
                       <span className="stat-number">{displayData.institutions || 0}</span>
                       <span className="stat-label">Institutions</span>
                     </div>
-                  </div>   
-                   {/* Additional Info from API */}
+                  </div>
+
+                  {/* Additional Info from API */}
                   {displayData.internationalAlignment && (
                     <div className="international-section">
-                      <h4> International Alignment</h4>
+                      <h4>International Alignment</h4>
                       <p>{displayData.internationalAlignment}</p>
                     </div>
-                  )}              
+                  )}
 
                   {/* Country Overview */}
                   <div className="overview-section">
@@ -545,17 +501,66 @@ const InteractiveMap = () => {
                       <p>{displayData.notes}</p>
                     ) : (
                       <p>
-                        {displayData.name} demonstrates a genome editing readiness score of 
-                        <strong> {Math.round(displayData.readinessScore * 100)}%</strong>, 
+                        {displayData.name} demonstrates a genome editing readiness score of
+                        <strong> {Math.round(displayData.readinessScore * 100)}%</strong>,
                         placing it at the <strong>{getReadinessLevel(displayData.readinessScore).label.toLowerCase()}</strong> level.
                         {displayData.projects > 0 && ` With ${displayData.projects} active projects`}
-                        {displayData.priorityCropsCount > 0 && ` and ${displayData.priorityCropsCount} priority crops identified for genome editing`}
-                        {displayData.projects > 0 || displayData.priorityCropsCount > 0 ? ', the country shows growing engagement in genome editing.' : '.'}
+                        {displayData.priorityCrops.length > 0 && ` and ${displayData.priorityCrops.length} priority crops identified for genome editing`}
+                        {displayData.projects > 0 || displayData.priorityCrops.length > 0 ? ', the country shows growing engagement in genome editing.' : '.'}
                       </p>
                     )}
                   </div>
 
-                 
+                  {/* ===== PRIORITY CROPS LIST ===== */}
+                  <div className="priority-crops-section">
+                    <h4>
+                      Priority Crops
+                      <span className="crop-count-badge">
+                        {displayData.priorityCrops.length}
+                      </span>
+                    </h4>
+
+                    {cropsLoading ? (
+                      <p className="muted">Loading priority crops…</p>
+                    ) : displayData.priorityCrops.length === 0 ? (
+                      <p className="muted">No priority crops recorded for this country.</p>
+                    ) : (
+                      <ul className="priority-crops-list">
+                        {displayData.priorityCrops.map(crop => (
+                          <li key={crop.id} className="priority-crop-item">
+                            <div className="crop-header">
+                              <span className="crop-name">
+                                {crop.organism_name}
+                                {crop.organism_scientific && (
+                                  <em className="crop-scientific"> ({crop.organism_scientific})</em>
+                                )}
+                              </span>
+                              {crop.ged_potential_display && (
+                                <span
+                                  className={`crop-potential ${crop.ged_potential_badge_class || getGedPotentialBadgeClass(crop.ged_potential)}`}
+                                >
+                                  {crop.ged_potential_display}
+                                </span>
+                              )}
+                            </div>
+
+                            {crop.trait_improvement && (
+                              <p className="crop-traits">
+                                <strong>Target traits:</strong> {crop.trait_improvement}
+                              </p>
+                            )}
+
+                            {crop.socio_economic_importance && (
+                              <p className="crop-importance">
+                                <strong>Importance:</strong> {crop.socio_economic_importance}
+                              </p>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
                 </div>
               </div>
             )}
@@ -565,7 +570,7 @@ const InteractiveMap = () => {
 
       {/* Tooltip */}
       {tooltip.visible && (
-        <div 
+        <div
           className="map-tooltip"
           style={{
             position: 'fixed',
